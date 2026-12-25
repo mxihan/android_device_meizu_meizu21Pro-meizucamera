@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-from pathlib import PurePosixPath
+from hashlib import sha256
+from pathlib import Path, PurePosixPath
 from shutil import copyfile
 from zipfile import ZipFile, ZipInfo
 
@@ -15,6 +16,17 @@ from extract_utils.main import ExtractUtils, ExtractUtilsModule
 
 def lib_fixup_camera_suffix(lib: str, partition: str, *args, **kwargs):
     return f'{lib}_meizucamera' if partition == 'system' else None
+
+
+def use_platform_surface_texture(ctx, file, file_path, *args, tmp_dir=None):
+    wrapper = Path(tmp_dir) / 'smali/com/meizu/imageproc/SurfaceTextureWrapper.smali'
+    replacement = Path(ctx.module_dir) / wrapper.name
+    current = wrapper.read_text(encoding='utf-8')
+    if current == replacement.read_text(encoding='utf-8'):
+        return
+    if sha256(current.encode()).hexdigest() != 'b8013340decd2be746c1d7c51b6f2d19476e006e14d2e676d510ff6844a23dff':
+        raise ValueError('Unexpected MeizuCamera SurfaceTextureWrapper, check the preview ABI')
+    copyfile(replacement, wrapper)
 
 
 def extract_filter_assets(ctx, file, file_path, *args, tmp_dir=None):
@@ -49,7 +61,11 @@ blob_fixups = {
     'system/etc/meizucamera/filters.zip': blob_fixup()
         .call(extract_filter_assets),
     'system/priv-app/MeizuCamera/MeizuCamera.apk': blob_fixup()
-        .apktool_patch('blob-patches'),
+        .apktool_unpack('blob-patches')
+        .patch_dir('blob-patches')
+        .call(use_platform_surface_texture)
+        .apktool_pack()
+        .stripzip(),
     'system/app/MeizuPhotoService/MeizuPhotoService.apk': blob_fixup()
         .apktool_patch('photoservice-patches'),
     'system/lib64/libjni_offlinepostproc.so': blob_fixup()
